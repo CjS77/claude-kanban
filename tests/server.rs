@@ -1541,6 +1541,12 @@ async fn the_default_port_hunts_but_an_explicit_port_fails_loudly() {
     };
     assert_eq!((pid, reported), (std::process::id(), port));
 
+    // Even when the default port is free (port 0 always binds), a live serve.pid still prevents a duplicate server.
+    let Bound::AlreadyServed { pid, port: reported } = bind_listener(&store, None, 0).await.unwrap() else {
+        panic!("a live serve.pid must be reported even when the default port is free");
+    };
+    assert_eq!((pid, reported), (std::process::id(), port));
+
     // A dead pid is a stale file: hunt again instead of refusing to serve.
     std::fs::write(store.dir().join("serve.pid"), r#"{"pid": 4009999999, "port": 4747}"#).unwrap();
     assert!(matches!(bind_listener(&store, None, taken).await.unwrap(), Bound::Listener(_)));

@@ -229,19 +229,20 @@ pub enum Bound {
 }
 
 /// Choose and bind the serve socket. An explicit port (flag / env / config) is honoured or fails loudly with the hint —
-/// an explicit choice is never silently overridden. No choice tries `default_port`; when that's taken, either this store
-/// is already being served (report it, don't duplicate) or another project owns the port (let the OS pick a free one).
+/// an explicit choice is never silently overridden. Without an explicit port, a live `serve.pid` for this store wins
+/// outright (report it, don't duplicate even if `default_port` has since freed up); otherwise try `default_port` and
+/// let the OS pick a free port if another project holds it.
 pub async fn bind_listener(store: &Store, explicit: Option<u16>, default_port: u16) -> anyhow::Result<Bound> {
     if let Some(port) = explicit {
         let listener = bind(port).await.with_context(|| bind_failure_hint(store, port))?;
         return Ok(Bound::Listener(listener));
     }
+    if let Some((pid, port)) = live_serve(store) {
+        return Ok(Bound::AlreadyServed { pid, port });
+    }
     match bind(default_port).await {
         Ok(listener) => Ok(Bound::Listener(listener)),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if let Some((pid, port)) = live_serve(store) {
-                return Ok(Bound::AlreadyServed { pid, port });
-            }
             tracing::info!("port {default_port} is taken by someone else — asking the OS for a free one");
             Ok(Bound::Listener(bind(0).await.context("could not bind any loopback port")?))
         }

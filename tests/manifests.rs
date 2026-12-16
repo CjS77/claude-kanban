@@ -361,6 +361,18 @@ fn antigravity_skills_cover_the_same_surface() {
         });
     }
 
+    // `log="$(mktemp)" && nohup ... &` puts the whole `&&` list in a background subshell, leaving `$log` empty in the
+    // wait loop (which spins on `grep: : No such file or directory`). Pin both detached-open snippets against that trap.
+    for rel in ["agy/skills/kanban-open/SKILL.md", "opencode/command/open.md"] {
+        let body = fs::read_to_string(root.join(rel)).unwrap();
+        bash_blocks(&body).for_each(|block| {
+            assert!(
+                !block.contains("&& nohup"),
+                "{rel} must not chain `&& nohup ... &` — `&` backgrounds the left side too and leaves `$log` unset:\n{block}"
+            );
+        });
+    }
+
     let work = fs::read_to_string(root.join("agy/skills/kanban-work/SKILL.md")).unwrap();
     assert!(
         work.contains("git -C <path>"),

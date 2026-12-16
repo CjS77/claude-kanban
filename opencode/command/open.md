@@ -22,8 +22,16 @@ Arguments given: `$ARGUMENTS`
    it detached and read back what it printed:
 
    ```bash
-   log="$(mktemp)" && nohup "{{KANBAN_ROOT}}/bin/kanban-mcp" serve >"$log" 2>&1 &
-   for _ in $(seq 1 30); do grep -q "http://127.0.0.1" "$log" && break; sleep 1; done; cat "$log"
+   log="$(mktemp)"
+   nohup "{{KANBAN_ROOT}}/bin/kanban-mcp" serve </dev/null >"$log" 2>&1 &
+   pid=$!
+   for _ in $(seq 1 30); do
+     grep -q "http://127.0.0.1" "$log" && break
+     kill -0 "$pid" 2>/dev/null || break
+     sleep 1
+   done
+   cat "$log"
+   rm -f "$log"
    ```
 
    plus `--port <n>` after `serve` when the user gave one. The 30-second wait covers a first run, where the launcher

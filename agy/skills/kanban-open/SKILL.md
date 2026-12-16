@@ -14,15 +14,25 @@ Resolve `<plugin-root>` from the absolute path of this `SKILL.md` file: it is th
    install). Add `--port <n>` after `serve` only when the user explicitly asked for a port — without it, `serve` tries
    4747 and picks a free port if another project holds it.
 
-2. **Detach `serve` from the command session** via `run_command` so it doesn't block and outlives the `agy` session:
+2. **Detach `serve` from the command session** via `run_command` (with `WaitMsBeforeAsync: 10000`) so it doesn't block
+   and outlives the `agy` session:
 
    ```bash
-   log="$(mktemp)" && nohup "<plugin-root>/bin/kanban-mcp" serve >"$log" 2>&1 &
-   for _ in $(seq 1 30); do grep -q "http://127.0.0.1" "$log" && break; sleep 1; done; cat "$log"; rm -f "$log"
+   log="$(mktemp)"
+   nohup "<plugin-root>/bin/kanban-mcp" serve </dev/null >"$log" 2>&1 &
+   pid=$!
+   for _ in $(seq 1 30); do
+     grep -q "http://127.0.0.1" "$log" && break
+     kill -0 "$pid" 2>/dev/null || break
+     sleep 1
+   done
+   cat "$log"
+   rm -f "$log"
    ```
 
-   (Append `--port <n>` after `serve` if requested.) The 30-second wait covers a first run where the launcher downloads
-   or builds the binary. Expect one of two lines:
+   (Append `--port <n>` after `serve` if requested.) Do not re-run `serve` while a startup is already in flight — each
+   invocation opens the browser. The 30-second wait covers a first run where the launcher downloads or builds the binary.
+   Expect one of two lines:
    - `Serving the board on http://127.0.0.1:<port>/  (ctrl-c to stop)` — you started it.
    - `This board is already being served on http://127.0.0.1:<port>/ (pid N) — not starting a duplicate.` — one was
      already up; nothing is wrong, and the browser still opens.
