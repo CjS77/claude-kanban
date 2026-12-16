@@ -17,8 +17,9 @@
             <li class="flex items-center gap-2 text-sm cursor-pointer hover:underline"
                 hx-get="/ui/ticket/{{ item.ticket }}" hx-target="#detail" hx-swap="innerHTML">
                 <input type="checkbox" class="checkbox checkbox-xs pointer-events-none" {% if item.done %}checked{% endif %} tabindex="-1">
-                <span aria-hidden="true">{{ item.icon }}</span>
-            <span class="{% if item.done %}line-through opacity-50{% endif %}">{{ item.title }}</span>
+                {% if let Some((glyph, label)) = item.icon %}<span aria-hidden="true" title="{{ label }}">{{ glyph }}</span>{% endif %}
+                <span class="font-mono text-xs opacity-60" style="white-space: nowrap">{{ item.ticket }}</span>
+                <span class="{% if item.done %}line-through opacity-50{% endif %}">{{ item.title }}</span>
             </li>
             {% endfor %}
         </ul>

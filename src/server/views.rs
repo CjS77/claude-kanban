@@ -260,8 +260,8 @@ pub struct EpicCardCtx {
 pub struct ItemCtx {
     pub ticket: String,
     pub title: String,
-    /// Emoji for the ticket's status, shown before its title.
-    pub icon: &'static str,
+    /// `(glyph, tooltip)` for the ticket's workflow or readiness state; omitted once `done`.
+    pub icon: Option<(&'static str, &'static str)>,
     pub done: bool,
 }
 
@@ -443,7 +443,7 @@ fn epic_card(e: &EpicView) -> EpicCardCtx {
             .map(|i| ItemCtx {
                 ticket: i.ticket.to_string(),
                 title: i.title.clone(),
-                icon: status_icon(i.status),
+                icon: checklist_icon(i.column, i.status),
                 done: i.done,
             })
             .collect(),
@@ -953,7 +953,7 @@ pub fn epic_detail(board: &Board, id: &crate::store::model::EpicId) -> Option<Ep
         .map(|t| ItemCtx {
             ticket: t.id.to_string(),
             title: t.title.clone(),
-            icon: status_icon(t.status),
+            icon: checklist_icon(t.column.id(), t.status),
             done: matches!(t.column, Column::Done { .. }),
         })
         .collect();
@@ -1135,12 +1135,19 @@ fn status_badge(s: Status) -> &'static str {
     }
 }
 
-fn status_icon(s: Status) -> &'static str {
-    match s {
-        Status::Draft => "📝",
-        Status::Stub => "🪵",
-        Status::Review => "📋",
-        Status::Ready => "👍",
+/// Icon and hover tooltip for an epic checklist row: workflow column takes precedence over spec status once work starts,
+/// and `done` omits the icon because the checked checkbox already indicates completion.
+fn checklist_icon(column: ColumnId, status: Status) -> Option<(&'static str, &'static str)> {
+    match column {
+        ColumnId::Doing => Some(("🔨", "being worked on")),
+        ColumnId::Review => Some(("👀", "in review")),
+        ColumnId::Done => None,
+        ColumnId::Todo => Some(match status {
+            Status::Draft => ("📝", "draft"),
+            Status::Stub => ("🪵", "stub"),
+            Status::Review => ("📋", "spec review"),
+            Status::Ready => ("👍", "ready"),
+        }),
     }
 }
 

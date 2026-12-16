@@ -201,6 +201,7 @@ pub fn board_view(board: &Board, claims: &[Claim]) -> BoardView {
                     ticket: t.id.clone(),
                     title: t.title.clone(),
                     status: t.status,
+                    column: t.column.id(),
                     done: matches!(t.column, Column::Done { .. }),
                 })
                 .collect(),
@@ -287,6 +288,7 @@ pub struct ChecklistItem {
     pub ticket: TicketId,
     pub title: String,
     pub status: Status,
+    pub column: ColumnId,
     pub done: bool,
 }
 
@@ -570,5 +572,31 @@ mod tests {
         assert_eq!(json["tickets"][0]["id"], "K-1", "ticket fields flatten to the top level");
         assert_eq!(json["tickets"][0]["claim"]["agent"], "claude");
         assert_eq!(json["epics"][0]["column"], "doing", "derived epic column is serialized");
+    }
+
+    #[test]
+    fn checklist_items_carry_and_serialize_ticket_column() {
+        let review = Column::Review {
+            branch: Some("k-3/review".into()),
+            owner: None,
+        };
+        let b = board(vec![
+            ticket("K-1", Column::Todo),
+            ticket("K-2", doing()),
+            ticket("K-3", review),
+            ticket("K-4", done()),
+        ]);
+        let view = board_view(&b, &[]);
+        let cols: Vec<ColumnId> = view.epics[0].tickets.iter().map(|i| i.column).collect();
+        assert_eq!(cols, [ColumnId::Todo, ColumnId::Doing, ColumnId::Review, ColumnId::Done]);
+
+        let json = serde_json::to_value(&view).unwrap();
+        let serialized: Vec<&str> = json["epics"][0]["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["column"].as_str().unwrap())
+            .collect();
+        assert_eq!(serialized, ["todo", "doing", "review", "done"]);
     }
 }
