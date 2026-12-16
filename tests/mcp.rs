@@ -14,7 +14,7 @@ struct McpSession {
 }
 
 impl McpSession {
-    fn start(store: &std::path::Path) -> McpSession {
+    fn spawn(store: &std::path::Path) -> McpSession {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claude-kanban"))
             .args(["--store", store.to_str().unwrap(), "mcp"])
             .stdin(Stdio::piped())
@@ -23,7 +23,11 @@ impl McpSession {
             .spawn()
             .expect("binary must start");
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let mut session = McpSession { child, reader };
+        McpSession { child, reader }
+    }
+
+    fn start(store: &std::path::Path) -> McpSession {
+        let mut session = Self::spawn(store);
 
         let init = session.request(
             1,
@@ -1031,4 +1035,68 @@ fn kanban_update_epic_edits_fields_and_guards_drafts() {
         "the refusal says why: {draft}"
     );
     assert_eq!(epic("EP-2").title, "user's scratch");
+}
+
+/// MCP 2026-07-28 clients (such as Antigravity) probe with `server/discover` before calling `initialize` (or skip
+/// `initialize` altogether in favor of inline per-request `_meta`). Both probes must work without dropping stdio.
+#[test]
+fn server_discover_supports_inline_lifecycle_and_legacy_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_dir = dir.path().join(".kanban");
+    claude_kanban::store::Store::at(&store_dir).init().unwrap();
+
+    // 1. Modern 2026-07-28 discovery with inline metadata: answers server/discover and serves tools directly.
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let mut modern = McpSession::spawn(&store_dir);
+    let discover = modern.request(1, "server/discover", &json!({ "_meta": meta }));
+    assert!(
+        discover["error"].is_null(),
+        "server/discover with 2026-07-28 metadata must succeed: {discover}"
+    );
+    assert!(
+        discover["result"]["capabilities"]["tools"].is_object(),
+        "discovery result must advertise tools: {discover}"
+    );
+    assert!(
+        discover["result"]["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("kanban_next"),
+        "discovery result must carry the workflow instructions: {discover}"
+    );
+    let tools = modern.request(2, "tools/list", &json!({ "_meta": meta }));
+    assert!(
+        tools["error"].is_null(),
+        "inline tools/list after server/discover must succeed: {tools}"
+    );
+    let version = modern.request(
+        3,
+        "tools/call",
+        &json!({ "name": "kanban_version", "arguments": {}, "_meta": meta }),
+    );
+    assert_eq!(version["result"]["structuredContent"]["name"], env!("CARGO_PKG_NAME"));
+
+    // 2. A bare `server/discover` probe without `_meta`: replies with a JSON-RPC error instead of exiting with EOF, leaving the connection
+    //    alive for the client's fallback `initialize` handshake.
+    let mut fallback = McpSession::spawn(&store_dir);
+    let probe = fallback.request(1, "server/discover", &json!({}));
+    assert!(
+        probe["error"].is_object(),
+        "bare server/discover without _meta should answer with a JSON-RPC error, not drop stdio: {probe}"
+    );
+    let init = fallback.request(
+        2,
+        "initialize",
+        &json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "agy", "version": "0" } }),
+    );
+    assert!(
+        init["result"]["capabilities"]["tools"].is_object(),
+        "initialize must still succeed after a failed server/discover probe: {init}"
+    );
+    fallback.notify("notifications/initialized", &json!({}));
+    let version = fallback.call_tool(3, "kanban_version", &json!({}));
+    assert_eq!(version["structuredContent"]["name"], env!("CARGO_PKG_NAME"));
 }

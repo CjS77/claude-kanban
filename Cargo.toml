@@ -45,7 +45,7 @@ futures-util = { version = "0.3", default-features = false } # StreamExt::take_u
 notify = "8.2.0"                                            # watch board.json so the UI live-updates when Claude moves a card
 
 # MCP server — the official Rust SDK.
-rmcp = { version = "2.2.0", features = ["server", "transport-io"] }
+rmcp = { version = "3.15.0", features = ["server", "transport-io"] }
 
 # Diagnostics
 tracing = "0.1.44"

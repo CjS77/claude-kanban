@@ -13,7 +13,7 @@
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerInfo},
+    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -1365,8 +1365,8 @@ fn new_epic_spec(p: NewEpicParam) -> Result<NewEpicSpec, ErrorData> {
 #[tool_handler]
 #[allow(clippy::unused_async_trait_impl)] // the macro generates an async fn with no awaits; not ours to change
 impl ServerHandler for KanbanServer {
-    fn get_info(&self) -> ServerInfo {
-        let mut info = ServerInfo::default();
+    fn get_info(&self) -> ServerConfig {
+        let mut info = ServerConfig::default();
         info.capabilities = ServerCapabilities::builder().enable_tools().build();
         info.server_info = Implementation::from_build_env();
         info.instructions = Some(INSTRUCTIONS.into());
