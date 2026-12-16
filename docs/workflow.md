@@ -49,7 +49,7 @@ at all.
    **Create PR** on the detail pane to push the branch and open a GitHub PR via `gh`. The ticket's worktree stays on disk for as long as the card sits in
    `review`, so `merge.sh` (and the loop's auto-merge) removes it as their first step — and refuses if you have
    uncommitted work in there. The cost is disk: worktrees now live for the whole review period rather than seconds,
-   under `/tmp/claude-kanban` by default.
+   under `.kanban/worktrees` by default.
    Create PR uses whatever credentials `gh` and git already have. If your only credential is a personal access token,
    export it as `KANBAN_GH_TOKEN` in the environment that runs `kanban serve`: `gh` receives it as `GH_TOKEN`, and the
    push answers git's HTTPS credential prompt with it (any configured credential helper is bypassed for that push).

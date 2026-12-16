@@ -80,7 +80,7 @@ pub enum WorktreeCommand {
         #[arg(long)]
         slug: Option<String>,
 
-        /// Worktree root override; beats `KANBAN_WORKTREE_DIR`, which beats config `worktree_root`, which beats /tmp/claude-kanban.
+        /// Worktree root override; beats `KANBAN_WORKTREE_DIR`, which beats config `worktree_root`, which beats .kanban/worktrees.
         #[arg(long, env = "KANBAN_WORKTREE_DIR", value_name = "DIR")]
         dir: Option<PathBuf>,
 

@@ -242,7 +242,7 @@ The lifecycle of a ticket, as the plugin's `/kanban:work` skill drives it — ea
    since git will not check out a branch that is live in a worktree. `--merge` still exists for taking the merge in one motion (it
    targets the main branch and refuses if the checkout sits elsewhere).
 
-   The honest cost: worktrees now live for the whole review period rather than seconds, under `/tmp/claude-kanban` by default. That is
+   The honest cost: worktrees now live for the whole review period rather than seconds, under `.kanban/worktrees` by default. That is
    the point of the change rather than a regression, and landing, discard and the review verdicts all retire them.
 
 **Subtasks stay in their parent's worktree — and v2 splits the notion in two.** A **companion** subtask (extra work done *now*, as part
@@ -286,7 +286,7 @@ ticket branches cannot conflict with each other — or with you — over the boa
 
 ### Where worktrees live
 
-`<root>/<repo-name>-<hash>/<ticket-id>`, where the root defaults to `/tmp/claude-kanban` and the short hash of the main checkout's path
+`<root>/<repo-name>-<hash>/<ticket-id>`, where the root defaults to `.kanban/worktrees` and the short hash of the main checkout's path
 keeps two repos both named `api` apart. Override the root with `--dir`, `KANBAN_WORKTREE_DIR`, or a `worktree_root` entry in
 `.kanban/config.json` — flag beats env beats config.
 

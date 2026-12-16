@@ -19,7 +19,7 @@
 //! stamps are server-derived facts, not view-based edits, which is why these are the documented `expected_version`
 //! exceptions.
 //!
-//! Worktrees live at `<root>/<repo-name>-<hash>/<ticket-id>`; the root defaults to `/tmp/claude-kanban` (volatile on
+//! Worktrees live at `<root>/<repo-name>-<hash>/<ticket-id>`; the root defaults to `.kanban/worktrees` (volatile on
 //! purpose — commits, branch, claim, and card all survive a wipe; `start` prunes and re-attaches to the ticket's branch,
 //! so recovery is just running it again).
 
@@ -57,7 +57,7 @@ pub struct StartOpts {
     pub base: Option<String>,
     /// Branch slug override, for when a user (or a fast model) can condense the title better.
     pub slug: Option<String>,
-    /// Worktree root override (`--dir` / `KANBAN_WORKTREE_DIR`); beats config, which beats `/tmp/claude-kanban`.
+    /// Worktree root override (`--dir` / `KANBAN_WORKTREE_DIR`); beats config, which beats `.kanban/worktrees`.
     pub dir: Option<PathBuf>,
     /// Skip the sparse checkout and take a full worktree (the board stays inert there anyway, thanks to anchoring).
     pub no_sparse: bool,

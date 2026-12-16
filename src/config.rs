@@ -14,7 +14,7 @@ use crate::store::StoreError;
 
 /// Default worktree root when nothing overrides it. Deliberately volatile: worktrees are meant to be expendable —
 /// every commit, the branch, the claim, and the card all survive a wipe.
-pub const DEFAULT_WORKTREE_ROOT: &str = "/tmp/claude-kanban";
+pub const DEFAULT_WORKTREE_ROOT: &str = ".kanban/worktrees";
 
 /// How long `/kanban:work` idles between polls when the board has nothing eligible: 5 minutes.
 pub const DEFAULT_IDLE_TIME_SECS: u64 = 300;
