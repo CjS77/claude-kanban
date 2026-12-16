@@ -7,6 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-16
+
+### Added
+
+- **Native Google Antigravity (`agy`) plugin support.** The repository now ships `.antigravity-plugin/plugin.json`,
+  `mcp_config.json` (launching `bin/kanban-mcp mcp --agent agy`), `model_decision`-scoped workflow rules in
+  `rules/kanban.md`, a dedicated `agents/kanban-worker.md` subagent (with `mainAgent: false` across internal
+  subagents), all eight slash commands as skills under `agy/skills/` (`/kanban-init`, `/kanban-open`, `/kanban-work`,
+  `/kanban-review`, `/kanban-delegate`, `/kanban-ticket`, `/kanban-epic`, `/kanban-archive`), and an installation and
+  usage guide in `docs/antigravity.md` (embedded in the in-app docs viewer).
+- **Launcher support for read-only plugin roots.** `bin/kanban-mcp` and `bin/kanban-mcp.ps1` now honor `PLUGIN_ROOT`,
+  fall back to `.antigravity-plugin/plugin.json` and root `plugin.json` for version detection, and stage the binary in
+  `PLUGIN_DATA` or the user cache when the plugin root is read-only.
+
 ## [3.12.1] - 2026-11-24
 
 ### Fixed
