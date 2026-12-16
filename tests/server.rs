@@ -1836,9 +1836,13 @@ mod docs_ui {
         for title in SEED_TITLES {
             assert!(html.contains(title), "the TOC must list {title}: {html}");
         }
-        // Alphabetically first is automation.md — its article is primed for glue.js to render.
+        // Alphabetically first is antigravity.md — its article is primed for glue.js to render.
         assert!(
-            html.contains(r#"data-md-src="/raw/docs/automation.md""#),
+            html.contains("Using the board with Antigravity (agy)"),
+            "the TOC must list the Antigravity guide: {html}"
+        );
+        assert!(
+            html.contains(r#"data-md-src="/raw/docs/antigravity.md""#),
             "the leading entry's article must be primed: {html}"
         );
         // The dialog closes via a form method="dialog" button, the same shape the diff modal uses.

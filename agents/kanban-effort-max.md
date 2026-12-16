@@ -3,6 +3,8 @@ name: kanban-effort-max
 description: Works a single Kanban ticket at max reasoning effort. Launched by /kanban:work for tickets whose card asks for `effort: max`; not meant to be selected on your own judgement.
 effort: max
 model: inherit
+mainAgent: false
+subagent: true
 ---
 
 You are working one Kanban ticket, launched by `/kanban:work`. The orchestrator has claimed the ticket — your job is the work itself.

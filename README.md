@@ -22,6 +22,17 @@ agent-agnostic, and `opencode/index.js` injects the same MCP server, commands, a
 config hook. Clone the repo and add `"plugin": ["/path/to/claude-kanban/opencode"]` to your opencode config; the
 full walkthrough and the handful of harness differences are in [docs/opencode.md](docs/opencode.md).
 
+**Antigravity (`agy`).** The repository also ships as a native Antigravity plugin (`.antigravity-plugin/plugin.json`,
+`mcp_config.json`, `rules/kanban.md`, `agy/skills/`). Install directly from GitHub with:
+
+```bash
+agy plugin install https://github.com/CjS77/claude-kanban
+```
+
+Restart `agy` (or start a new session) and run `/kanban-init`. The full walkthrough — local clone/workspace installs,
+command names (`/kanban-work`, etc.), model tiers, and harness differences — is in
+[docs/antigravity.md](docs/antigravity.md).
+
 To hack on the plugin itself, load your clone directly:
 
 ```bash
@@ -118,8 +129,9 @@ Several projects can serve at once with zero coordination. An explicit port (`--
 
 Installed as a Claude Code plugin, `.mcp.json` registers the MCP server automatically and `/kanban:work` drives the loop.
 
-Releasing: bump the version in `Cargo.toml`, `.claude-plugin/plugin.json`, and `.claude-plugin/marketplace.json` in lockstep
-(tests/manifests.rs pins the agreement), then `just release <version>` — it verifies the lockstep and creates the `v<version>`
+Releasing: bump the version in `Cargo.toml`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and
+`.antigravity-plugin/plugin.json` in lockstep (tests/manifests.rs pins the agreement), then `just release <version>` — it
+verifies the lockstep and creates the `v<version>`
 tag without pushing anything. Pushing the tag (`git push origin v<version>`) fires `.github/workflows/release.yml`, which builds
 `claude-kanban` for Linux (x86_64/arm64, static musl), macOS (arm64/x86_64), and Windows (x86_64) and attaches
 `claude-kanban-<target>.tar.gz` archives (`.zip` on Windows), their `.sha256` checksums, and build-provenance attestations to a
@@ -128,11 +140,15 @@ GitHub Release. Binaries live only in Releases, never in git.
 ## Layout
 
 ```
-.claude-plugin/plugin.json   plugin manifest
-.mcp.json                    registers the `kanban` MCP server with Claude Code
-commands/                    the plugin skills: /kanban:init, /kanban:open, /kanban:work, /kanban:review, /kanban:delegate, /kanban:ticket, /kanban:epic, /kanban:archive
-agents/                      one ticket-worker per effort level, the only place effort is settable
-opencode/                    the opencode adapter: index.js (config-hook plugin), command templates, rules file
+.claude-plugin/plugin.json       Claude Code plugin manifest
+.mcp.json                        registers the `kanban` MCP server with Claude Code
+.antigravity-plugin/plugin.json  Antigravity (`agy`) plugin manifest
+mcp_config.json                  registers the `kanban` MCP server with Antigravity (`--agent agy`)
+commands/                        Claude Code skills: /kanban:init, /kanban:open, /kanban:work, /kanban:review, /kanban:delegate, /kanban:ticket, /kanban:epic, /kanban:archive
+agy/skills/                      Antigravity skills: /kanban-init, /kanban-open, /kanban-work, /kanban-review, /kanban-delegate, /kanban-ticket, /kanban-epic, /kanban-archive
+rules/                           Antigravity workflow rules (model_decision-scoped)
+agents/                          subagent prompts (Claude effort agents, Antigravity worker, shared reviewer)
+opencode/                        the opencode adapter: index.js (config-hook plugin), command templates, rules file
 src/
   store/                     model, atomic IO, advisory lock, validation, derived read model
   ops.rs                     the single typed-mutation funnel both faces share

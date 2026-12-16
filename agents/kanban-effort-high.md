@@ -3,6 +3,8 @@ name: kanban-effort-high
 description: Works a single Kanban ticket at high reasoning effort. Launched by /kanban:work for tickets whose card asks for `effort: high`; not meant to be selected on your own judgement.
 effort: high
 model: inherit
+mainAgent: false
+subagent: true
 ---
 
 You are working one Kanban ticket, launched by `/kanban:work`. The orchestrator has claimed the ticket — your job is the work itself.

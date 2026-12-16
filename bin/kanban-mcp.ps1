@@ -10,20 +10,47 @@ $ProgressPreference = 'SilentlyContinue'
 
 # Forward slashes throughout: every consumer here (.NET, cargo) accepts them on Windows, and the script
 # stays runnable under pwsh on Linux/macOS, where CI and local tests exercise this logic.
-$root = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { Split-Path -Parent $PSScriptRoot }
-$bin = "$root/target/release/claude-kanban.exe"
+$root = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } elseif ($env:PLUGIN_ROOT) { $env:PLUGIN_ROOT } else { Split-Path -Parent $PSScriptRoot }
+
+function Test-DirWritable([string] $dir) {
+    try {
+        if (-not (Test-Path -Path $dir -PathType Container)) { return $false }
+        $probe = Join-Path $dir ('.write-test.' + [IO.Path]::GetRandomFileName())
+        [IO.File]::WriteAllText($probe, '')
+        Remove-Item -Force -Path $probe -ErrorAction SilentlyContinue
+        $true
+    } catch { $false }
+}
+
+function Resolve-BinDir {
+    if (Test-DirWritable "$root/target/release") { return "$root/target/release" }
+    if ((Test-Path "$root/target") -and (-not (Test-Path "$root/target/release")) -and (Test-DirWritable "$root/target")) { return "$root/target/release" }
+    if ((-not (Test-Path "$root/target")) -and (Test-DirWritable $root)) { return "$root/target/release" }
+    if ($env:PLUGIN_DATA) { return $env:PLUGIN_DATA }
+    if ($env:LOCALAPPDATA) { return "$env:LOCALAPPDATA/claude-kanban" }
+    "$HOME/.cache/claude-kanban"
+}
+
+$binDir = Resolve-BinDir
+$bin = "$binDir/claude-kanban.exe"
 $defaultBase = 'https://github.com/CjS77/claude-kanban/releases/download'
 $baseUrl = if ($env:KANBAN_RELEASE_BASE_URL) { $env:KANBAN_RELEASE_BASE_URL } else { $defaultBase }
 
 function Write-Log([string] $msg) { [Console]::Error.WriteLine("kanban-mcp: $msg") }
 
 # The plugin manifest's "version" -- the launcher is pinned to it, never "latest": an updated plugin
-# must never run a stale binary, and a not-yet-updated plugin must never fetch a newer one.
+# must never run a stale binary, and a not-yet-updated plugin must never fetch a newer one. Check the
+# Claude Code manifest first, then Antigravity's manifest locations.
 function Get-PluginVersion {
-    try {
-        $v = [string] (Get-Content -Raw -Path "$root/.claude-plugin/plugin.json" | ConvertFrom-Json).version
-        if ($v -match '^[0-9]') { $v } else { $null }
-    } catch { $null }
+    foreach ($rel in @('.claude-plugin/plugin.json', '.antigravity-plugin/plugin.json', 'plugin.json')) {
+        $manifest = "$root/$rel"
+        if (-not (Test-Path -Path $manifest -PathType Leaf)) { continue }
+        try {
+            $v = [string] (Get-Content -Raw -Path $manifest | ConvertFrom-Json).version
+            if ($v -match '^[0-9]') { return $v }
+        } catch {}
+    }
+    $null
 }
 
 # What the installed binary reports ("claude-kanban 1.0.0" -> "1.0.0"); $null when it won't run.
@@ -60,14 +87,14 @@ function Install-Release {
     $target = Get-ReleaseTarget
     if (-not $target) { Write-Log "no prebuilt binary for windows/$env:PROCESSOR_ARCHITECTURE"; return $false }
     $version = Get-PluginVersion
-    if (-not $version) { Write-Log "cannot read `"version`" from $root/.claude-plugin/plugin.json"; return $false }
+    if (-not $version) { Write-Log "cannot read `"version`" from plugin manifest under $root"; return $false }
     $archive = "claude-kanban-$target.zip"
     # The checksum sibling is named after the archive *stem*, so it is claude-kanban-<target>.sha256 -- no .zip in the
     # middle. Appending .sha256 to the archive name instead 404s, which failed the fetch and sent every install down the
     # cargo fallback; every release so far (v1.2.0, v2.0.0) publishes this name, so existing releases keep working.
     $checksum = "claude-kanban-$target.sha256"
     $url = "$baseUrl/v$version/$archive"
-    $staging = "$root/target/release/.fetch." + [IO.Path]::GetRandomFileName()
+    $staging = "$binDir/.fetch." + [IO.Path]::GetRandomFileName()
     try { New-Item -ItemType Directory -Force -Path $staging | Out-Null } catch { Write-Log "cannot create $staging"; return $false }
     Write-Log "fetching prebuilt v$version for $target..."
     try {
@@ -100,15 +127,27 @@ function Install-Release {
 
 function Invoke-CargoBuild {
     $ErrorActionPreference = 'Continue' # cargo narrates on stderr; that must not become a terminating error
+    if (-not (Test-Path -Path "$root/Cargo.toml" -PathType Leaf)) {
+        Write-Log "no Cargo.toml in $root -- download the release asset for your platform from"
+        Write-Log "https://github.com/CjS77/claude-kanban/releases into $binDir/"
+        exit 1
+    }
     $cargo = Get-Command -Name cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $cargo) {
         Write-Log "cargo not found -- install Rust from https://rustup.rs and run 'cargo build --release' in $root, or download"
-        Write-Log "the release asset for your platform from https://github.com/CjS77/claude-kanban/releases into $root/target/release/"
+        Write-Log "the release asset for your platform from https://github.com/CjS77/claude-kanban/releases into $binDir/"
         exit 1
     }
     Write-Log 'building claude-kanban from source (a minute or two)...'
-    & $cargo.Source build --release --manifest-path "$root/Cargo.toml" 2>&1 | ForEach-Object { [Console]::Error.WriteLine([string] $_) }
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($binDir -eq "$root/target/release") {
+        & $cargo.Source build --release --manifest-path "$root/Cargo.toml" 2>&1 | ForEach-Object { [Console]::Error.WriteLine([string] $_) }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } else {
+        New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+        & $cargo.Source build --release --manifest-path "$root/Cargo.toml" --target-dir "$binDir/target" 2>&1 | ForEach-Object { [Console]::Error.WriteLine([string] $_) }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Move-Item -Force -Path "$binDir/target/release/claude-kanban.exe" -Destination $bin
+    }
 }
 
 # Make $bin exist and match the plugin version: keep a current binary, refresh a stale or broken one

@@ -6,7 +6,7 @@
 # diagnostic goes to stderr.
 set -eu
 
-root="${CLAUDE_PLUGIN_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}"
+root="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}}"
 base_url="${KANBAN_RELEASE_BASE_URL:-https://github.com/CjS77/claude-kanban/releases/download}"
 
 # Windows executables carry .exe, and cargo names them that way too. This must land on the exact path
@@ -16,14 +16,48 @@ case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) exe=".exe" ;;
     *) exe="" ;;
 esac
-bin="$root/target/release/claude-kanban$exe"
+
+# Prefer $root/target/release when writable (local clones, cargo build --release, Claude Code, opencode,
+# writable agy installs). When the plugin is installed into a read-only directory (as Antigravity bundles
+# may be), stage and run the binary from PLUGIN_DATA (exported by agy for MCP servers) or the user cache.
+resolve_bin_dir() {
+    if [ -d "$root/target/release" ] && [ -w "$root/target/release" ]; then
+        echo "$root/target/release"
+    elif [ -d "$root/target" ] && [ ! -e "$root/target/release" ] && [ -w "$root/target" ]; then
+        echo "$root/target/release"
+    elif [ ! -e "$root/target" ] && [ -w "$root" ]; then
+        echo "$root/target/release"
+    elif [ -n "${PLUGIN_DATA:-}" ]; then
+        echo "$PLUGIN_DATA"
+    else
+        echo "${XDG_CACHE_HOME:-$HOME/.cache}/claude-kanban"
+    fi
+}
+
+bin_dir="$(resolve_bin_dir)"
+bin="$bin_dir/claude-kanban$exe"
 
 log() { echo "kanban-mcp: $*" >&2; }
 
 # The plugin manifest's "version" — the launcher is pinned to it, never "latest": an updated plugin
-# must never run a stale binary, and a not-yet-updated plugin must never fetch a newer one.
+# must never run a stale binary, and a not-yet-updated plugin must never fetch a newer one. Check the
+# Claude Code manifest first, then Antigravity's manifest locations (in case a packaged bundle omits
+# .claude-plugin/).
 plugin_version() {
-    sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1
+    for manifest in \
+        "$root/.claude-plugin/plugin.json" \
+        "$root/.antigravity-plugin/plugin.json" \
+        "$root/plugin.json"
+    do
+        if [ -f "$manifest" ]; then
+            v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][^"]*\)".*/\1/p' "$manifest" | head -n 1)
+            if [ -n "$v" ]; then
+                echo "$v"
+                return 0
+            fi
+        fi
+    done
+    return 1
 }
 
 # What the installed binary reports ("claude-kanban 1.0.0" → "1.0.0"); empty when it won't run.
@@ -114,13 +148,13 @@ verify_checksum() { # $1 archive, $2 its .sha256 sibling (first field is the dig
 # sessions can race the first launch, and a half-written binary must never be exec'd.
 download_release() {
     target=$(release_target) || { log "no prebuilt binary for $(uname -s)/$(uname -m)"; return 1; }
-    version=$(plugin_version)
-    [ -n "$version" ] || { log "cannot read \"version\" from $root/.claude-plugin/plugin.json"; return 1; }
+    version=$(plugin_version) || version=""
+    [ -n "$version" ] || { log "cannot read \"version\" from plugin manifest under $root"; return 1; }
     archive=$(release_archive "$target")
     checksum=$(release_checksum "$target")
     url="$base_url/v$version/$archive"
-    mkdir -p "$root/target/release" || return 1
-    staging=$(mktemp -d "$root/target/release/.fetch.XXXXXX") || return 1
+    mkdir -p "$bin_dir" || return 1
+    staging=$(mktemp -d "$bin_dir/.fetch.XXXXXX") || return 1
     log "fetching prebuilt v$version for $target..."
     if ! fetch "$url" "$staging/$archive" || ! fetch "$base_url/v$version/$checksum" "$staging/$checksum"; then
         rm -rf "$staging"
@@ -142,13 +176,24 @@ download_release() {
 }
 
 build_from_source() {
+    if [ ! -f "$root/Cargo.toml" ]; then
+        log "no Cargo.toml in $root — download the release asset for your platform from"
+        log "https://github.com/CjS77/claude-kanban/releases into $bin_dir/"
+        exit 1
+    fi
     if ! command -v cargo >/dev/null 2>&1; then
         log "cargo not found — install Rust from https://rustup.rs and run 'cargo build --release' in $root, or download"
-        log "the release asset for your platform from https://github.com/CjS77/claude-kanban/releases into $root/target/release/"
+        log "the release asset for your platform from https://github.com/CjS77/claude-kanban/releases into $bin_dir/"
         exit 1
     fi
     log "building claude-kanban from source (a minute or two)..."
-    cargo build --release --manifest-path "$root/Cargo.toml" >&2
+    if [ "$bin_dir" = "$root/target/release" ]; then
+        cargo build --release --manifest-path "$root/Cargo.toml" >&2
+    else
+        mkdir -p "$bin_dir"
+        cargo build --release --manifest-path "$root/Cargo.toml" --target-dir "$bin_dir/target" >&2
+        mv -f "$bin_dir/target/release/claude-kanban$exe" "$bin"
+    fi
 }
 
 # Make $bin exist and match the plugin version: keep a current binary, refresh a stale or broken one

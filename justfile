@@ -26,7 +26,7 @@ lint:
 fmt:
     cargo +nightly fmt
 
-# Cut a release: check that plugin.json, marketplace.json, and Cargo.toml agree on <version>, then create the tag
+# Cut a release: check that plugin manifests and Cargo.toml agree on <version>, then create the tag
 # v<version>. Deliberately never pushes — `git push origin v<version>` is the explicit step that fires the release
 # workflow (.github/workflows/release.yml), which builds the binaries and attaches them to a GitHub Release.
 release version:
@@ -36,7 +36,8 @@ release version:
     cargo_v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
     plugin_v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' .claude-plugin/plugin.json | head -n1)
     market_v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' .claude-plugin/marketplace.json | head -n1)
-    for pair in "Cargo.toml:$cargo_v" ".claude-plugin/plugin.json:$plugin_v" ".claude-plugin/marketplace.json:$market_v"; do
+    agy_v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' .antigravity-plugin/plugin.json | head -n1)
+    for pair in "Cargo.toml:$cargo_v" ".claude-plugin/plugin.json:$plugin_v" ".claude-plugin/marketplace.json:$market_v" ".antigravity-plugin/plugin.json:$agy_v"; do
         [ "${pair#*:}" = "$v" ] || { echo "${pair%%:*} says '${pair#*:}', not '$v' — bump the manifests in lockstep first" >&2; exit 1; }
     done
     git tag "v$v"

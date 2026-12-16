@@ -137,3 +137,64 @@ fn release_checksum_is_named_after_the_archive_stem() {
         );
     }
 }
+
+/// Source the launcher with explicit env overrides (clearing `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`, and `PLUGIN_DATA` unless set).
+fn run_with_env(extra_env: &[(&str, &str)], snippet: &str) -> (String, bool) {
+    let stub = uname_stub();
+    let path = format!("{}:{}", stub.path().display(), std::env::var("PATH").unwrap());
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", &format!(". \"$1\"; {snippet}"), "_", launcher().to_str().unwrap()])
+        .env_remove("CLAUDE_PLUGIN_ROOT")
+        .env_remove("PLUGIN_ROOT")
+        .env_remove("PLUGIN_DATA")
+        .env("KANBAN_MCP_NO_MAIN", "1")
+        .env("PATH", path)
+        .env("STUB_SYS", "Linux")
+        .env("STUB_MACHINE", "x86_64")
+        .envs(extra_env.iter().copied());
+    let out = cmd.output().unwrap();
+    (String::from_utf8(out.stdout).unwrap().trim().to_owned(), out.status.success())
+}
+
+#[test]
+fn plugin_root_and_antigravity_manifests_resolve_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let agy_dir = dir.path().join(".antigravity-plugin");
+    std::fs::create_dir_all(&agy_dir).unwrap();
+    std::fs::write(agy_dir.join("plugin.json"), r#"{"name":"kanban","version":"9.8.7"}"#).unwrap();
+
+    let root_str = dir.path().to_str().unwrap();
+    let (out, ok) = run_with_env(&[("PLUGIN_ROOT", root_str)], "plugin_version");
+    assert!(ok, "plugin_version must succeed from .antigravity-plugin/plugin.json");
+    assert_eq!(out, "9.8.7");
+
+    // Packaged Antigravity bundles promote .antigravity-plugin/plugin.json to root plugin.json.
+    std::fs::remove_dir_all(&agy_dir).unwrap();
+    std::fs::write(dir.path().join("plugin.json"), r#"{"name":"kanban","version":"4.5.6"}"#).unwrap();
+    let (out, ok) = run_with_env(&[("PLUGIN_ROOT", root_str)], "plugin_version");
+    assert!(ok, "plugin_version must fall back to root plugin.json");
+    assert_eq!(out, "4.5.6");
+}
+
+#[test]
+fn read_only_plugin_root_falls_back_to_plugin_data_and_cache() {
+    let ro_root = tempfile::tempdir().unwrap();
+    let data_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(ro_root.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let ro_str = ro_root.path().to_str().unwrap();
+    let data_str = data_dir.path().to_str().unwrap();
+    let cache_str = cache_dir.path().to_str().unwrap();
+
+    let (bin_with_data, ok) = run_with_env(&[("PLUGIN_ROOT", ro_str), ("PLUGIN_DATA", data_str)], "echo \"$bin\"");
+    let (bin_with_cache, ok2) = run_with_env(&[("PLUGIN_ROOT", ro_str), ("XDG_CACHE_HOME", cache_str)], "echo \"$bin\"");
+
+    // Restore write permission so TempDir cleanup always succeeds.
+    std::fs::set_permissions(ro_root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(ok, "launcher must resolve $bin with PLUGIN_DATA when PLUGIN_ROOT is read-only");
+    assert_eq!(bin_with_data, format!("{data_str}/claude-kanban"));
+    assert!(ok2, "launcher must fall back to XDG_CACHE_HOME when PLUGIN_DATA is unset");
+    assert_eq!(bin_with_cache, format!("{cache_str}/claude-kanban/claude-kanban"));
+}

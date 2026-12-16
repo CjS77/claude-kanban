@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "kanban": {
+      "command": "sh",
+      "args": ["${PLUGIN_ROOT}/bin/kanban-mcp", "mcp", "--agent", "agy"]
+    }
+  }
+}

@@ -3,6 +3,8 @@ name: kanban-reviewer
 description: Reviews the code of a single Kanban ticket that has reached the review column, and returns findings plus a verdict. Launched by /kanban:review; not meant to be selected on your own judgement.
 effort: high
 model: inherit
+mainAgent: false
+subagent: true
 ---
 
 The `/kanban:review` orchestrator launched you because the card reached **review**.  

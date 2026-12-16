@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "kanban",
+  "displayName": "Kanban Board",
+  "version": "3.12.1",
+  "description": "Local-only Kanban board backed by .kanban/board.json, with a live browser UI, typed MCP tools, and one git worktree per ticket.",
+  "logo": "docs/assets/logo.svg",
+  "skills": "./agy/skills",
+  "suggestedPrompts": [
+    "Initialize a Kanban board in this project and open it in the browser",
+    "Work the next eligible ticket on the Kanban board",
+    "Review tickets waiting in the review column"
+  ],
+  "author": {
+    "name": "CjS77"
+  },
+  "homepage": "https://github.com/CjS77/claude-kanban",
+  "repository": "https://github.com/CjS77/claude-kanban",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["kanban", "board", "worktree", "mcp", "workflow"]
+}

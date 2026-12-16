@@ -158,12 +158,12 @@ fn opencode_plugin_wires_the_same_surface() {
     }
 }
 
-/// The role defaults are a board dial both harnesses honour, so both command templates have to say how — the opencode
-/// one routes through the pinned agents, the Claude Code one passes a per-call model.
+/// The role defaults are a board dial all three harnesses honour, so every work command/skill has to say how — opencode
+/// routes through pinned agents, Claude Code passes a per-call model, and Antigravity maps to subagent model tiers.
 #[test]
-fn both_work_commands_resolve_the_boards_role_defaults() {
+fn all_work_commands_resolve_the_boards_role_defaults() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["commands/work.md", "opencode/command/work.md"] {
+    for rel in ["commands/work.md", "opencode/command/work.md", "agy/skills/kanban-work/SKILL.md"] {
         let body = fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel} must exist: {e}"));
         for key in ["implement_model", "refine_model"] {
             assert!(body.contains(key), "{rel} must tell the loop to resolve the board's {key}");
@@ -273,4 +273,144 @@ fn windows_shim_backs_the_same_mcp_command() {
         shim.is_ascii(),
         "kanban-mcp.ps1 must stay ASCII: Windows PowerShell 5.1 reads an unmarked .ps1 as ANSI"
     );
+}
+
+fn frontmatter_of<'a>(rel: &str, body: &'a str) -> &'a str {
+    body.strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or_else(|| panic!("{rel} must open with a --- frontmatter block"), |(front, _)| front)
+}
+
+#[test]
+fn antigravity_manifest_and_mcp_config_agree() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugin = manifest(".antigravity-plugin/plugin.json");
+    assert_eq!(plugin["name"], "kanban");
+    assert_eq!(
+        plugin["version"],
+        env!("CARGO_PKG_VERSION"),
+        ".antigravity-plugin/plugin.json version must stay in lockstep with Cargo.toml"
+    );
+    let logo = plugin["logo"]
+        .as_str()
+        .expect(".antigravity-plugin/plugin.json must declare a logo");
+    assert!(root.join(logo).is_file(), "logo path {logo} must exist inside the plugin");
+    let skills_dir = plugin["skills"]
+        .as_str()
+        .expect(".antigravity-plugin/plugin.json must point skills to ./agy/skills so Claude Code does not double-load them");
+    assert!(root.join(skills_dir).is_dir(), "skills dir {skills_dir} must exist");
+
+    // Antigravity expands ${PLUGIN_ROOT} only in args/env/cwd, never in command; leaving cwd unset keeps the server in
+    // the user's project workspace so Store::resolve finds .kanban/.
+    let mcp = manifest("mcp_config.json");
+    let server = &mcp["mcpServers"]["kanban"];
+    assert_eq!(server["command"], "sh");
+    assert_eq!(
+        server["args"],
+        serde_json::json!(["${PLUGIN_ROOT}/bin/kanban-mcp", "mcp", "--agent", "agy"])
+    );
+    assert!(
+        server.get("cwd").is_none(),
+        "mcp_config.json must leave cwd unset so the MCP server starts in the user's workspace"
+    );
+}
+
+#[test]
+fn antigravity_skills_cover_the_same_surface() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let all_skills = [
+        "kanban-init",
+        "kanban-open",
+        "kanban-work",
+        "kanban-review",
+        "kanban-delegate",
+        "kanban-ticket",
+        "kanban-epic",
+        "kanban-archive",
+    ];
+    for name in all_skills {
+        let rel = format!("agy/skills/{name}/SKILL.md");
+        let body = fs::read_to_string(root.join(&rel)).unwrap_or_else(|e| panic!("{rel} must exist: {e}"));
+        let front = frontmatter_of(&rel, &body);
+        assert!(
+            front.contains(&format!("name: {name}")),
+            "{rel} frontmatter name must match folder {name}"
+        );
+        assert!(front.contains("description:"), "{rel} frontmatter must carry a description");
+    }
+
+    for name in ["kanban-work", "kanban-review", "kanban-delegate", "kanban-archive"] {
+        let rel = format!("agy/skills/{name}/SKILL.md");
+        let body = fs::read_to_string(root.join(&rel)).unwrap();
+        let front = frontmatter_of(&rel, &body);
+        assert!(
+            front.contains("disable-model-invocation: true"),
+            "{rel} must set disable-model-invocation: true so opt-in loops/actions never fire spontaneously"
+        );
+    }
+
+    for name in ["kanban-init", "kanban-open"] {
+        let rel = format!("agy/skills/{name}/SKILL.md");
+        let body = fs::read_to_string(root.join(&rel)).unwrap();
+        assert!(body.contains("bin/kanban-mcp"), "{rel} must invoke the launcher");
+        bash_blocks(&body).for_each(|block| {
+            assert!(
+                block.contains("bin/kanban-mcp"),
+                "{rel} has a runnable block that skips bin/kanban-mcp:\n{block}"
+            );
+        });
+    }
+
+    let work = fs::read_to_string(root.join("agy/skills/kanban-work/SKILL.md")).unwrap();
+    assert!(
+        work.contains("git -C <path>"),
+        "kanban-work must root git commands at the worktree path"
+    );
+    assert!(
+        work.contains("cd <path> && "),
+        "kanban-work must root shell commands at the worktree path"
+    );
+    assert!(
+        work.contains("Workspace: \"inherit\""),
+        "kanban-work must pin Workspace: \"inherit\" so agy does not create a competing worktree"
+    );
+    assert!(work.contains("kanban_kanban"), "kanban-work must name the kanban_kanban MCP server");
+}
+
+#[test]
+fn antigravity_rules_carry_the_mcp_instructions() {
+    let rules = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("rules/kanban.md"))
+        .expect("rules/kanban.md must exist for Antigravity");
+    let front = frontmatter_of("rules/kanban.md", &rules);
+    assert!(
+        front.contains("trigger: model_decision"),
+        "rules/kanban.md should use model_decision so unrelated projects pay no context overhead"
+    );
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        normalize(&rules).contains(&normalize(claude_kanban::mcp::INSTRUCTIONS)),
+        "rules/kanban.md must contain the MCP INSTRUCTIONS text verbatim (line wrapping aside)"
+    );
+}
+
+#[test]
+fn antigravity_subagents_hide_from_primary_agent_picker() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "agents/kanban-worker.md",
+        "agents/kanban-reviewer.md",
+        "agents/kanban-effort-low.md",
+        "agents/kanban-effort-medium.md",
+        "agents/kanban-effort-high.md",
+        "agents/kanban-effort-xhigh.md",
+        "agents/kanban-effort-max.md",
+    ] {
+        let body = fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel} must exist: {e}"));
+        let front = frontmatter_of(rel, &body);
+        assert!(
+            front.contains("mainAgent: false"),
+            "{rel} must set mainAgent: false so internal subagents stay out of agy's primary /agents picker"
+        );
+        assert!(front.contains("subagent: true"), "{rel} must set subagent: true");
+    }
 }

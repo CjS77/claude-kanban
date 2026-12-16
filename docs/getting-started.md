@@ -29,6 +29,9 @@ startup gives up waiting, the build carries on and the next session attaches nor
 **opencode.** The same board works under [opencode](https://opencode.ai): clone the repo and add its `opencode/`
 directory as a plugin — the walkthrough is on the *Using the board with opencode* page of these docs.
 
+**Antigravity (`agy`).** Install directly from GitHub with `agy plugin install https://github.com/CjS77/claude-kanban`,
+then run `/kanban-init` — the walkthrough is on the *Using the board with Antigravity (agy)* page of these docs.
+
 To hack on the plugin itself, load your clone directly:
 
 ```bash
