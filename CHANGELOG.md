@@ -7,6 +7,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-16
+
+### Added
+
+- **Ticket IDs and workflow icons in epic lists.** Epic checklist rows on both the board card and the epic detail pane
+  now show the ticket ID in monospace before the title and display workflow icons (`🔨` being worked on, `👀` in review)
+  with hover tooltips ahead of `todo` spec-status icons, omitting the icon once a ticket is done. `ChecklistItem` in
+  `board_view` also exposes the derived `column` field.
+
+### Changed
+
+- **Default worktree root moved to `.kanban/worktrees`.** Ticket worktrees now default to `.kanban/worktrees` instead of
+  `/tmp/claude-kanban` unless overridden via `--dir`, `KANBAN_WORKTREE_DIR`, or `worktree_root` in `.kanban/config.json`.
+
+### Fixed
+
+- **MCP `server/discover` initialization for Antigravity.** Upgraded `rmcp` to `3.15.0` and updated
+  `ServerHandler::get_info` to return `ServerConfig` so MCP `2026-07-28` `server/discover` probes succeed without
+  closing stdio.
+- **`/kanban-open` wait loop and duplicate board servers.** Fixed backgrounded `log=$(mktemp)` assignments in the
+  Antigravity and OpenCode open commands (with `/dev/null` stdin, early-exit checks, and temp log cleanup), and checked
+  for an existing live server before binding the default port so a running ephemeral-port server is reused.
+
 ## [3.13.0] - 2026-12-16
 
 ### Added

@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "kanban",
   "displayName": "Kanban Board",
-  "version": "3.13.0",
+  "version": "3.14.0",
   "description": "Local-only Kanban board backed by .kanban/board.json, with a live browser UI, typed MCP tools, and one git worktree per ticket.",
   "logo": "docs/assets/logo.svg",
   "skills": "./agy/skills",
