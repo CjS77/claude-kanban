@@ -10,14 +10,23 @@
 //!
 //! stdout belongs to the protocol; logs go to stderr (see `cli::init_tracing`).
 
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+
 use rmcp::{
-    ErrorData, ServerHandler, ServiceExt,
+    ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
-    schemars, tool, tool_handler, tool_router,
+    model::{CallToolResult, ContentBlock, Implementation, InitializeRequestParams, InitializeResult, ServerCapabilities, ServerConfig},
+    schemars,
+    service::{NotificationContext, Peer, RequestContext},
+    tool, tool_handler, tool_router,
     transport::stdio,
 };
 use serde::Deserialize;
+use tokio::sync::watch;
 
 use crate::{
     config::Config,
@@ -27,6 +36,7 @@ use crate::{
         derive::BoardView,
         model::{Board, Column, ColumnId, Effort, EpicId, ReviewKind, Side, Status, TicketId, Verdict},
     },
+    workspace::{self, Source},
 };
 
 /// The workflow contract, shipped to the client as server instructions. Public because opencode never surfaces MCP
@@ -78,14 +88,95 @@ names the external worker it hands a ticket to.";
 /// The MCP server: a thin adapter from tools onto the shared ops layer and read model.
 #[derive(Debug, Clone)]
 pub struct KanbanServer {
-    store: Store,
+    store: StoreSlot,
     /// The name stamped as owner/author when a tool leaves `agent` unset — this harness's identity, set at launch.
     agent: String,
 }
 
-/// Run the stdio MCP server until the client disconnects. `agent` is the name stamped when a tool omits its own.
-pub fn run(store: Store, agent: String) -> anyhow::Result<()> {
-    tracing::info!(store = %store.dir().display(), agent = %agent, "MCP server on stdio");
+/// How long a tool call waits for the client's roots before using the store resolved without them.
+const ROOTS_WAIT: Duration = Duration::from_secs(2);
+
+/// The store this session serves, shared by every clone of the handler. It starts as whatever `workspace.rs` resolves
+/// without the client's help and is replaced once the client's MCP roots name a project — the only way an Antigravity
+/// session, started in the plugin directory, can learn its workspace through the protocol. An `Err` holds the reason no
+/// project could be found; every board tool reports it instead of touching a board.
+#[derive(Debug, Clone)]
+struct StoreSlot {
+    current: Arc<RwLock<Result<Store, String>>>,
+    /// `--store` / `KANBAN_STORE` was given: roots never override it.
+    explicit: bool,
+    /// `true` from an `initialize` that announced roots until they have been read, so an early tool call waits for them.
+    roots_pending: Arc<watch::Sender<bool>>,
+}
+
+impl StoreSlot {
+    fn new(initial: Result<Store, String>, explicit: bool) -> StoreSlot {
+        StoreSlot {
+            current: Arc::new(RwLock::new(initial)),
+            explicit,
+            roots_pending: Arc::new(watch::Sender::new(false)),
+        }
+    }
+
+    /// The store to act on, after giving announced-but-unread roots a moment to land.
+    async fn get(&self) -> Result<Store, String> {
+        let mut pending = self.roots_pending.subscribe();
+        if *pending.borrow() {
+            let _ = tokio::time::timeout(ROOTS_WAIT, pending.wait_for(|p| !p)).await;
+        }
+        self.current
+            .read()
+            .map_or_else(|_| Err("store slot poisoned".into()), |slot| slot.clone())
+    }
+
+    fn set(&self, value: Result<Store, String>) {
+        if let Ok(mut slot) = self.current.write() {
+            *slot = value;
+        }
+    }
+
+    /// Ask the client for its roots and, when one names a project, serve that project's board from now on.
+    ///
+    /// Roots are deprecated by SEP-2577, but they are still the one protocol channel that carries the client's workspace.
+    #[allow(deprecated)]
+    async fn refresh_from_roots(&self, peer: &Peer<RoleServer>) {
+        let uris: Vec<String> = match peer.list_roots().await {
+            Ok(listed) => listed.roots.into_iter().map(|root| root.uri).collect(),
+            Err(e) => return tracing::warn!("could not list the client's roots: {e}"),
+        };
+        tracing::info!(roots = ?uris, "client roots");
+        let plugin_root = workspace::plugin_root();
+        let Some(store) = workspace::store_from_roots(uris.iter().map(String::as_str), plugin_root.as_deref()) else {
+            return tracing::info!("no client root names a project — keeping the store resolved at startup");
+        };
+        let upgraded = tokio::task::spawn_blocking(move || store.upgrade().map(|_| store)).await;
+        match upgraded {
+            Ok(Ok(store)) => {
+                tracing::info!(store = %store.dir().display(), source = %Source::Roots, "store resolved");
+                self.set(Ok(store));
+            }
+            Ok(Err(e)) => self.set(Err(e.to_string())),
+            Err(e) => tracing::warn!("store upgrade task failed: {e}"),
+        }
+    }
+}
+
+/// Run the stdio MCP server until the client disconnects. `flag` is `--store` / `KANBAN_STORE`; without it the store is
+/// resolved as `workspace.rs` describes. `agent` is the name stamped when a tool omits its own.
+pub fn run(flag: Option<PathBuf>, agent: String) -> anyhow::Result<()> {
+    let explicit = flag.is_some();
+    let initial = match workspace::resolve_without_roots(flag) {
+        Ok(resolved) => {
+            resolved.store.upgrade()?;
+            tracing::info!(store = %resolved.store.dir().display(), source = %resolved.source, agent = %agent, "MCP server on stdio");
+            Ok(resolved.store)
+        }
+        Err(reason) => {
+            tracing::warn!(agent = %agent, "MCP server on stdio with no store until the client names a root: {reason}");
+            Err(reason)
+        }
+    };
+    let store = StoreSlot::new(initial, explicit);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async {
         let service = KanbanServer { store, agent }.serve(stdio()).await?;
@@ -724,7 +815,10 @@ impl KanbanServer {
             branch: p.branch,
         };
         let (guard_id, expected_version) = (id.clone(), p.expected_version);
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let result = tokio::task::spawn_blocking(move || {
             // The close-out's dirty check used to belong to `kanban_worktree_finish`, which no longer runs here — the
             // worktree outlives review now. So the guarantee moves onto the move itself. Agents only: a user dragging
@@ -866,7 +960,10 @@ impl KanbanServer {
     /// the review, and is recorded on the review log with the verdict.
     #[tool]
     async fn kanban_review(&self, Parameters(p): Parameters<ReviewParams>) -> Result<CallToolResult, ErrorData> {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let harness = self.agent.clone();
         let result = tokio::task::spawn_blocking(move || {
             let config = Config::load(store.dir())?;
@@ -915,7 +1012,10 @@ impl KanbanServer {
     /// stay in their parent's worktree (never create a worktree from inside a worktree). Commit after logical chunks.
     #[tool]
     async fn kanban_worktree_start(&self, Parameters(p): Parameters<WorktreeStartParams>) -> Result<CallToolResult, ErrorData> {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let opts = crate::worktree::StartOpts {
             base: p.base,
             slug: p.slug,
@@ -940,7 +1040,10 @@ impl KanbanServer {
     /// user's call — never do it unasked.
     #[tool]
     async fn kanban_worktree_finish(&self, Parameters(p): Parameters<WorktreeFinishParams>) -> Result<CallToolResult, ErrorData> {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let result = tokio::task::spawn_blocking(move || {
             crate::worktree::finish(
                 &store,
@@ -991,12 +1094,23 @@ impl KanbanServer {
 // ---- plumbing --------------------------------------------------------------------------------------------------------------
 
 impl KanbanServer {
+    /// The store this session acts on, or the tool error explaining why there is none.
+    async fn store(&self) -> Result<Store, CallToolResult> {
+        self.store
+            .get()
+            .await
+            .map_err(|reason| CallToolResult::error(vec![ContentBlock::text(reason)]))
+    }
+
     /// Read-only tools: run against the store off the async threads, answer with structured JSON.
     async fn read(
         &self,
         f: impl FnOnce(&Store) -> Result<serde_json::Value, OpError> + Send + 'static,
     ) -> Result<CallToolResult, ErrorData> {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let result = tokio::task::spawn_blocking(move || f(&store))
             .await
             .map_err(|e| ErrorData::internal_error(format!("task failed: {e}"), None))?;
@@ -1020,7 +1134,10 @@ impl KanbanServer {
         op: Op,
         after: impl FnOnce(&Store) + Send + 'static,
     ) -> Result<CallToolResult, ErrorData> {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let result = tokio::task::spawn_blocking(move || {
             let applied = ops::apply(&store, expected_version, op);
             if applied.is_ok() {
@@ -1046,7 +1163,10 @@ impl KanbanServer {
     where
         G: FnOnce(&Board) -> Result<(), OpError> + Send + 'static,
     {
-        let store = self.store.clone();
+        let store = match self.store().await {
+            Ok(store) => store,
+            Err(unresolved) => return Ok(unresolved),
+        };
         let result = tokio::task::spawn_blocking(move || {
             guard(&store.read_board()?)?;
             ops::apply(&store, Some(expected_version), op)
@@ -1371,6 +1491,32 @@ impl ServerHandler for KanbanServer {
         info.server_info = Implementation::from_build_env();
         info.instructions = Some(INSTRUCTIONS.into());
         info
+    }
+
+    /// Note whether the client will tell us its workspace roots, so tool calls racing the handshake wait for them.
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        if !self.store.explicit && request.capabilities.roots.is_some() {
+            self.store.roots_pending.send_replace(true);
+        }
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
+    }
+
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        if *self.store.roots_pending.borrow() {
+            self.store.refresh_from_roots(&context.peer).await;
+            self.store.roots_pending.send_replace(false);
+        }
+    }
+
+    async fn on_roots_list_changed(&self, context: NotificationContext<RoleServer>) {
+        if !self.store.explicit {
+            self.store.refresh_from_roots(&context.peer).await;
+        }
     }
 }
 

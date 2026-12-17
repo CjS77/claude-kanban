@@ -122,20 +122,26 @@ pub enum WorktreeCommand {
 
 /// Parse arguments and run the selected command.
 pub fn run() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    let Cli { store: flag, command } = Cli::parse();
     init_tracing();
-    let store = Store::resolve(cli.store);
+    // The MCP server resolves its own store: under some harnesses its cwd is the plugin directory, and the client's
+    // workspace roots are only known after the handshake (see `workspace.rs`). It upgrades whatever it settles on.
+    let command = match command {
+        Command::Mcp { agent } => return crate::mcp::run(flag, agent),
+        other => other,
+    };
+    let store = Store::resolve(flag);
 
-    // One choke point for the on-disk schema upgrade, covering serve, mcp and the worktree CLI alike. `init` is exempt so
-    // its contract stays exactly "seed a new store, never touch an existing one".
-    if !matches!(cli.command, Command::Init) {
+    // One choke point for the on-disk schema upgrade, covering serve and the worktree CLI (mcp has its own). `init` is
+    // exempt so its contract stays exactly "seed a new store, never touch an existing one".
+    if !matches!(command, Command::Init) {
         store.upgrade()?;
     }
 
-    match cli.command {
+    match command {
         Command::Init => init(&store),
         Command::Serve { port, no_open, assets_dir } => crate::server::serve(store, port, no_open, assets_dir),
-        Command::Mcp { agent } => crate::mcp::run(store, agent),
+        Command::Mcp { .. } => unreachable!("dispatched above"),
         Command::Worktree { command } => worktree(&store, command),
     }
 }

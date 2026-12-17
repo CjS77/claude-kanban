@@ -167,10 +167,16 @@ impl Store {
     /// (the main working tree's `.kanban/`) beats `./.kanban` outside a repo.
     #[must_use]
     pub fn resolve(flag: Option<PathBuf>) -> Store {
-        let dir = flag
-            .or_else(|| crate::git::main_worktree(Path::new(".")).map(|root| root.join(".kanban")))
-            .unwrap_or_else(|| PathBuf::from(".kanban"));
-        Store { dir }
+        flag.map(Store::at)
+            .or_else(|| Store::anchored_at(Path::new(".")))
+            .unwrap_or_else(|| Store::at(".kanban"))
+    }
+
+    /// The store git anchors `dir` to: the `.kanban/` of the main working tree `dir` belongs to. `None` when `dir` is not
+    /// inside a git repository.
+    #[must_use]
+    pub fn anchored_at(dir: &Path) -> Option<Store> {
+        crate::git::main_worktree(dir).map(|root| Store::at(root.join(".kanban")))
     }
 
     /// A store at exactly `dir`, no resolution. Tests and explicit callers only.

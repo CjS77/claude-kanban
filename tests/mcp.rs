@@ -11,19 +11,30 @@ use serde_json::{Value, json};
 struct McpSession {
     child: Child,
     reader: BufReader<std::process::ChildStdout>,
+    /// The `file://` URIs this client answers a server's `roots/list` with.
+    roots: Vec<String>,
 }
 
 impl McpSession {
     fn spawn(store: &std::path::Path) -> McpSession {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_claude-kanban"))
-            .args(["--store", store.to_str().unwrap(), "mcp"])
+        let mut command = Command::new(env!("CARGO_BIN_EXE_claude-kanban"));
+        command.args(["--store", store.to_str().unwrap(), "mcp"]);
+        Self::from_command(command)
+    }
+
+    fn from_command(mut command: Command) -> McpSession {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("binary must start");
         let reader = BufReader::new(child.stdout.take().unwrap());
-        McpSession { child, reader }
+        McpSession {
+            child,
+            reader,
+            roots: vec![],
+        }
     }
 
     fn start(store: &std::path::Path) -> McpSession {
@@ -68,7 +79,10 @@ impl McpSession {
             self.reader.read_line(&mut line).unwrap();
             assert!(!line.is_empty(), "server closed the stream waiting for a reply to {method}");
             let value: Value = serde_json::from_str(&line).expect("every stdout line must be protocol JSON");
-            if value["id"] == json!(id) {
+            if value["method"] == "roots/list" {
+                let roots: Vec<Value> = self.roots.iter().map(|uri| json!({ "uri": uri })).collect();
+                self.send(&json!({ "jsonrpc": "2.0", "id": value["id"], "result": { "roots": roots } }));
+            } else if value["method"].is_null() && value["id"] == json!(id) {
                 return value;
             }
         }
@@ -1099,4 +1113,101 @@ fn server_discover_supports_inline_lifecycle_and_legacy_fallback() {
     fallback.notify("notifications/initialized", &json!({}));
     let version = fallback.call_tool(3, "kanban_version", &json!({}));
     assert_eq!(version["structuredContent"]["name"], env!("CARGO_PKG_NAME"));
+}
+
+// ---- which board a session without --store serves ------------------------------------------------------------------------
+//
+// Antigravity starts plugin MCP servers in the plugin directory (`PLUGIN_ROOT`), not the user's project. These tests
+// recreate that: the binary runs with its cwd in a "plugin" checkout holding a decoy board, launched by a shell whose cwd
+// stands in for the agy process. No test may resolve to this repository's own `.kanban/`, so every directory is a tempdir.
+
+#[cfg(unix)]
+mod workspace_resolution {
+    use std::{path::Path, process::Command};
+
+    use serde_json::json;
+
+    use super::McpSession;
+
+    /// A git repository holding an initialised board whose `max_workers` identifies it.
+    fn project(max_workers: u32) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        claude_kanban::git::git(dir.path(), &["init", "-q"]).unwrap();
+        let store = dir.path().join(".kanban");
+        claude_kanban::store::Store::at(&store).init().unwrap();
+        std::fs::write(store.join("config.json"), format!(r#"{{ "max_workers": {max_workers} }}"#)).unwrap();
+        dir
+    }
+
+    /// `claude-kanban mcp` with no store flag, run in `plugin` with `PLUGIN_ROOT` set, as the child of a shell in `parent`.
+    fn launch(parent: &Path, plugin: &Path) -> McpSession {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", r#"cd "$1" && (cd "$2" && exec "$3" mcp); :"#, "sh"])
+            .args([parent, plugin, Path::new(env!("CARGO_BIN_EXE_claude-kanban"))])
+            .env("PLUGIN_ROOT", plugin)
+            .env_remove("CLAUDE_PLUGIN_ROOT")
+            .env_remove("KANBAN_STORE");
+        McpSession::from_command(command)
+    }
+
+    fn handshake(mcp: &mut McpSession, capabilities: &serde_json::Value) {
+        let init = mcp.request(
+            1,
+            "initialize",
+            &json!({ "protocolVersion": "2025-06-18", "capabilities": capabilities, "clientInfo": { "name": "agy", "version": "0" } }),
+        );
+        assert!(init["result"]["capabilities"]["tools"].is_object(), "{init}");
+        mcp.notify("notifications/initialized", &json!({}));
+    }
+
+    #[test]
+    fn the_clients_roots_name_the_board() {
+        let plugin = project(99);
+        let workspace = project(5);
+        let launched_from = tempfile::tempdir().unwrap(); // not a project: without roots there would be no board at all
+        let mut mcp = launch(launched_from.path(), plugin.path());
+        mcp.roots = vec![format!("file://{}", workspace.path().display())];
+        handshake(&mut mcp, &json!({ "roots": { "listChanged": true } }));
+
+        let board = mcp.call_tool(2, "kanban_board", &json!({}));
+        assert_eq!(
+            board["structuredContent"]["max_workers"], 5,
+            "the root's board, not the plugin's: {board}"
+        );
+    }
+
+    #[test]
+    fn without_roots_the_launching_process_names_the_board() {
+        let plugin = project(99);
+        let workspace = project(5);
+        let mut mcp = launch(workspace.path(), plugin.path());
+        handshake(&mut mcp, &json!({}));
+
+        let board = mcp.call_tool(2, "kanban_board", &json!({}));
+        assert_eq!(
+            board["structuredContent"]["max_workers"], 5,
+            "the launcher's board, not the plugin's: {board}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_project_is_an_error_never_the_plugins_board() {
+        let plugin = project(99);
+        let launched_from = tempfile::tempdir().unwrap();
+        let mut mcp = launch(launched_from.path(), plugin.path());
+        handshake(&mut mcp, &json!({}));
+
+        let board = mcp.call_tool(2, "kanban_board", &json!({}));
+        assert_eq!(board["isError"], true, "{board}");
+        let text = board["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("cannot tell which project"), "{board}");
+
+        let version = mcp.call_tool(3, "kanban_version", &json!({}));
+        assert_eq!(
+            version["structuredContent"]["name"],
+            env!("CARGO_PKG_NAME"),
+            "store-free tools still answer"
+        );
+    }
 }

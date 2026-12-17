@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Antigravity sessions served the wrong board.** `agy` starts plugin MCP servers in the plugin's own directory, so the
+  server anchored on the plugin checkout and served its `.kanban/` (a stale copy, for a local-path install) in every
+  project. Without `--store`/`KANBAN_STORE`, `claude-kanban mcp` now takes the project from the client's MCP roots, else
+  from its working directory unless that lies inside `PLUGIN_ROOT`/`CLAUDE_PLUGIN_ROOT`, else from the launching
+  process's working directory; failing all three, board tools return an error instead of a board from the plugin
+  directory. The startup log line names the store and its source (`flag`, `roots`, `cwd`, `parent-cwd`).
+
 ## [3.14.0] - 2026-12-16
 
 ### Added

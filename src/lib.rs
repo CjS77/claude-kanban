@@ -27,4 +27,5 @@ pub mod ops;
 pub mod pr;
 pub mod server;
 pub mod store;
+pub mod workspace;
 pub mod worktree;

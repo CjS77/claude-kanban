@@ -42,6 +42,9 @@ git clone https://github.com/CjS77/claude-kanban ~/tools/claude-kanban
 agy plugin install ~/tools/claude-kanban
 ```
 
+Install from a clean clone, not from a working checkout you also use with a board: `agy plugin install <path>` copies the
+whole directory, including the gitignored `.kanban/` and `target/`, into the plugin directory.
+
 To share the plugin with a team at the **workspace** level without copying files into `~/.gemini/config/plugins/`,
 register a local clone in your project's `.agents/plugins.json`:
 
@@ -148,6 +151,12 @@ Antigravity — sessions from all three can share the same board. What differs i
   /kanban-work K-42
   ```
 
+- **The MCP server finds your project without its working directory.** `agy` starts plugin MCP servers in the plugin's
+  own directory and passes no workspace variable, so `claude-kanban mcp` locates the board in this order: `--store` /
+  `KANBAN_STORE`; the client's MCP roots; its working directory, unless that is inside `PLUGIN_ROOT`; the working
+  directory of the `agy` process that launched it (Linux and macOS). If none names a project, the board tools return an
+  error rather than serving a board from the plugin directory. Start `agy` inside the project, or set `KANBAN_STORE` to
+  the project's `.kanban` directory. The server's startup log line names the store and where it came from.
 - **No working directory survives between shell calls.** Like opencode, `agy`'s `run_command` runs each command in a new
   shell. `/kanban-work` and `kanban-worker` therefore root every command at the worktree path (`cd <path> && …`,
   `git -C <path> …`) and use absolute paths for file reads and edits.
